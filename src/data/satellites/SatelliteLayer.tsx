@@ -107,7 +107,6 @@ export const SatelliteLayer: React.FC<SatelliteLayerProps> = ({ enabled }) => {
     const dsRef = useRef<Cesium.CustomDataSource | null>(null);
     const tlesRef = useRef<TLEEntry[]>([]);
     const simSatsRef = useRef<SatPos[]>([]);
-    const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const usingLive = useRef(false);
     const mountedRef = useRef(false);
 
@@ -121,52 +120,19 @@ export const SatelliteLayer: React.FC<SatelliteLayerProps> = ({ enabled }) => {
             if (!viewer || viewer.isDestroyed()) return;
             clearInterval(poll);
 
+            viewer.clock.shouldAnimate = true;
+
             const ds = new Cesium.CustomDataSource('satellites');
             dsRef.current = ds;
             viewer.dataSources.add(ds);
 
-            // Spawn simulated immediately
+            // Spawn simulated immediately with CallbackProperty
             simSatsRef.current = makeSimSats(180);
             console.log(`[SatelliteLayer] Spawned ${simSatsRef.current.length} simulated satellites`);
             renderSats(ds, simSatsRef.current);
             SystemBus.events.emit('entityCountChange', entityManager.getAllEntities().length);
 
-            // Tick: animate positions
-            tickRef.current = setInterval(() => {
-                const v = getGlobalViewer();
-                if (!v || v.isDestroyed() || !dsRef.current) return;
-                const now = new Date();
-
-                if (usingLive.current && tlesRef.current.length > 0) {
-                    tlesRef.current.forEach(e => {
-                        const pos = tleToPos(e, now);
-                        if (!pos) return;
-                        const ent = dsRef.current!.entities.getById(pos.id);
-                        if (ent) {
-                            (ent as any).position = new Cesium.ConstantPositionProperty(
-                                Cesium.Cartesian3.fromDegrees(pos.lon, pos.lat, pos.alt)
-                            );
-                            entityManager.registerOrUpdate(pos.id, ent, 'satellite');
-                        }
-                    });
-                } else {
-                    simSatsRef.current.forEach(sat => {
-                        // Orbital angular velocity in deg/sec × 3s step
-                        const mu = 3.986e14, R = 6371000 + sat.alt;
-                        const angVelDeg = (Math.sqrt(mu / R ** 3) * 180 / Math.PI) * 3;
-                        sat.lon += angVelDeg * 0.6;
-                        if (sat.lon > 180) sat.lon -= 360;
-                        const ent = dsRef.current!.entities.getById(sat.id);
-                        if (ent) {
-                            (ent as any).position = new Cesium.ConstantPositionProperty(
-                                Cesium.Cartesian3.fromDegrees(sat.lon, sat.lat, sat.alt)
-                            );
-                        }
-                    });
-                }
-            }, 3000);
-
-            // Try live TLEs
+            // Try live TLEs — recompute every 10s from TLE propagation
             fetchLiveTLEs().then(entries => {
                 if (!mountedRef.current || !dsRef.current) return;
                 if (entries.length > 10) {
@@ -190,7 +156,6 @@ export const SatelliteLayer: React.FC<SatelliteLayerProps> = ({ enabled }) => {
         return () => {
             mountedRef.current = false;
             clearInterval(poll);
-            if (tickRef.current) clearInterval(tickRef.current);
             const v = getGlobalViewer();
             if (v && !v.isDestroyed() && dsRef.current) v.dataSources.remove(dsRef.current, true);
             dsRef.current = null;
@@ -201,16 +166,32 @@ export const SatelliteLayer: React.FC<SatelliteLayerProps> = ({ enabled }) => {
 };
 
 function renderSats(ds: Cesium.CustomDataSource, sats: SatPos[]) {
+    const MU = 3.986e14;
+    const spawnStart = Date.now();
+
     sats.forEach(sat => {
-        const cart = Cesium.Cartesian3.fromDegrees(sat.lon, sat.lat, sat.alt);
+        // Pre-compute orbital angular velocity in radians/ms
+        const R = 6_371_000 + sat.alt;
+        const angVelRadPerMs = Math.sqrt(MU / (R ** 3)); // rad/s → divide later
+
+        // CallbackProperty: computes orbital longitude every render frame
+        const posCB = new Cesium.CallbackProperty((_t: Cesium.JulianDate | undefined, result?: Cesium.Cartesian3) => {
+            const elapsedSec = (Date.now() - spawnStart) / 1000;
+            // Each satellite has its own phase offset baked into sat.lon at spawn time
+            const deltaDeg = (angVelRadPerMs * elapsedSec * 180 / Math.PI) * 0.4;
+            let lon = sat.lon + deltaDeg;
+            lon = ((lon + 180) % 360 + 360) % 360 - 180;
+            return Cesium.Cartesian3.fromDegrees(lon, sat.lat, sat.alt, Cesium.Ellipsoid.WGS84, result);
+        }, false);
+
         const ent = ds.entities.add({
             id: sat.id,
-            position: new Cesium.ConstantPositionProperty(cart) as any,
+            position: posCB as unknown as Cesium.PositionProperty,
             billboard: {
                 image: SAT_SVG,
                 scale: 1.0,
                 color: Cesium.Color.WHITE.withAlpha(0.95) as any,
-                disableDepthTestDistance: Number.POSITIVE_INFINITY,
+                disableDepthTestDistance: 5_000_000,
                 heightReference: Cesium.HeightReference.NONE,
             },
             label: {
@@ -221,8 +202,8 @@ function renderSats(ds: Cesium.CustomDataSource, sats: SatPos[]) {
                 outlineWidth: 2,
                 style: Cesium.LabelStyle.FILL_AND_OUTLINE,
                 pixelOffset: new Cesium.Cartesian2(10, -4) as any,
-                distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 6000000) as any,
-                disableDepthTestDistance: Number.POSITIVE_INFINITY,
+                distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 6_000_000) as any,
+                disableDepthTestDistance: 5_000_000,
             },
             properties: { type: 'satellite', callsign: sat.name, altitude: sat.alt, velocity: sat.spd, heading: 0 },
         });

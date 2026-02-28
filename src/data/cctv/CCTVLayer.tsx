@@ -62,7 +62,7 @@ export const CCTVLayer: React.FC<CCTVLayerProps> = ({ enabled, onCameraSelect })
                 billboard: {
                     image: CAMERA_ICON,
                     scale: 1.0,
-                    disableDepthTestDistance: Number.POSITIVE_INFINITY,
+                    disableDepthTestDistance: 5_000_000,
                     heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND,
                 },
                 label: {
@@ -74,7 +74,7 @@ export const CCTVLayer: React.FC<CCTVLayerProps> = ({ enabled, onCameraSelect })
                     style: Cesium.LabelStyle.FILL_AND_OUTLINE,
                     pixelOffset: new Cesium.Cartesian2(14, -4) as any,
                     distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 800000) as any,
-                    disableDepthTestDistance: Number.POSITIVE_INFINITY,
+                    disableDepthTestDistance: 5_000_000,
                 },
                 properties: {
                     type: 'cctv',

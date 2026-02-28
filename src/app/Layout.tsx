@@ -6,6 +6,8 @@ import { TrafficLayer } from '../data/traffic/TrafficLayer';
 import { CCTVLayer } from '../data/cctv/CCTVLayer';
 import { CCTVPanel } from '../data/cctv/CCTVPanel';
 import { type CCTVCamera } from '../data/cctv/CCTVData';
+import { VehicleLayer } from '../data/vehicles/VehicleLayer';
+import { PanopticOverlay } from '../ui/panels/PanopticOverlay';
 import { InfoCard, type InfoCardData } from '../ui/panels/InfoCard';
 import { getGlobalViewer } from '../world/ViewerState';
 import { SystemBus, useSystemState } from '../core/SystemBus';
@@ -52,6 +54,7 @@ export const Layout: React.FC = () => {
     const [leftPanelOpen, setLeftPanelOpen] = useState(true);
     const [time, setTime] = useState(new Date());
     const [activeCCTVCamera, setActiveCCTVCamera] = useState<CCTVCamera | null>(null);
+    const [panopticActive, setPanopticActive] = useState(false);
 
     const selectedCesiumEntityRef = useRef<Cesium.Entity | null>(null);
     const selectedCardDataRef = useRef<InfoCardData | null>(null);
@@ -175,6 +178,8 @@ export const Layout: React.FC = () => {
             <SatelliteLayer enabled={satellitesEnabled} />
             <TrafficLayer enabled={trafficEnabled} density={trafficDensity} />
             <CCTVLayer enabled={cctvEnabled} onCameraSelect={setActiveCCTVCamera} />
+            <VehicleLayer enabled={panopticActive} />
+            <PanopticOverlay active={panopticActive} />
             <SystemDiagnostics />
             {/* CCTV Panel */}
             <CCTVPanel
@@ -281,8 +286,26 @@ export const Layout: React.FC = () => {
                 ))}
 
                 {/* Panoptic mode */}
-                <button className="w-full text-left px-3 py-2 rounded text-[10px] tracking-[0.15em] font-semibold bg-cyan-500/15 text-cyan-400 border border-cyan-500/30">
-                    ◈ PANOPTIC
+                <button
+                    className={`w-full text-left px-3 py-2 rounded text-[10px] tracking-[0.15em] font-semibold transition-all ${panopticActive ? 'bg-green-500/20 text-green-300 border border-green-500/50' : 'bg-cyan-500/15 text-cyan-400 border border-cyan-500/30 hover:border-cyan-400/50'}`}
+                    onClick={() => {
+                        const next = !panopticActive;
+                        setPanopticActive(next);
+                        if (next) {
+                            // Fly camera to 700m altitude (city street-level ISR view)
+                            const viewer = getGlobalViewer();
+                            if (viewer) {
+                                const cam = viewer.camera.positionCartographic;
+                                viewer.camera.flyTo({
+                                    destination: Cesium.Cartesian3.fromRadians(cam.longitude, cam.latitude, 700),
+                                    orientation: { heading: viewer.camera.heading, pitch: Cesium.Math.toRadians(-90), roll: 0 },
+                                    duration: 2.5,
+                                });
+                            }
+                        }
+                    }}
+                >
+                    ◈ PANOPTIC {panopticActive ? '● ACTIVE' : ''}
                 </button>
 
                 {/* Layout dropdown */}
